@@ -4,8 +4,6 @@ Author: Manikant Mishra
 
 ## Live Demo
 
-https://co-e0907d69ad4e41bab63a399b412dc4bd.ecs.ap-south-1.on.aws
-
 A lightweight collaborative web application for editing code in real time with a React frontend and a Node.js backend. The project is designed to run locally and can also be deployed using Docker and AWS ECS.
 
 ## Overview
