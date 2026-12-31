@@ -1,6 +1,7 @@
 # Basic Real-Time Collaborative Code Editor
 
-**Author:** Manikant Mishra
+## [Live Demo](https://basic-collab-editor.vercel.app)
+
 
 A lightweight collaborative web application for editing and executing code in real time with a React frontend and a Node.js backend. Designed to run locally and deploy seamlessly using Docker and AWS ECS.
 
