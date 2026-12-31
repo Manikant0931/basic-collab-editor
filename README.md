@@ -2,12 +2,6 @@
 
 **Author:** Manikant Mishra
 
-[![Live Demo](https://shields.io)](https://basic-collab-editor.vercel.app)
-[![React](https://shields.io)](https://react.dev)
-[![Node.js](https://shields.io)](https://nodejs.org)
-[![Docker](https://shields.io)](https://docker.com)
-[![AWS ECS](https://shields.io)](https://amazon.com)
-
 A lightweight collaborative web application for editing and executing code in real time with a React frontend and a Node.js backend. Designed to run locally and deploy seamlessly using Docker and AWS ECS.
 
 ---
