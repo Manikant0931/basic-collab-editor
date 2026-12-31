@@ -3,3 +3,6 @@
 .vercel
 node_modules
 Frontend/dist
+
+.vercel
+.env*

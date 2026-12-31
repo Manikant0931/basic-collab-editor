@@ -27,8 +27,9 @@ const io = new Server(httpServer, {
   },
 });
 
-const yjsNamespace = io.of(/^\/yjs\|.*$/);
-yjsNamespace.use((socket, next) => {
+const ySocketIO = new YSocketIO(io);
+ySocketIO.initialize();
+ySocketIO.nsp.use((socket, next) => {
   try {
     const requestedRoom = socket.handshake.auth?.roomId;
     const namespaceRoom = socket.nsp.name.replace(/^\/yjs\|/, "");
@@ -41,9 +42,6 @@ yjsNamespace.use((socket, next) => {
     next(new Error("Room credentials are invalid."));
   }
 });
-
-const ySocketIO = new YSocketIO(io);
-ySocketIO.initialize();
 
 const ROOM_ACCESS_WINDOW_MS = 60_000;
 const ROOM_ACCESS_MAX_ATTEMPTS = 20;
