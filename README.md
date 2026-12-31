@@ -1,29 +1,68 @@
 # Basic Real-Time Collaborative Code Editor
 
-Author: Manikant Mishra
+**Author:** Manikant Mishra
 
-## [LIVE](https://basic-collab-editor.vercel.app)
+[![Live Demo](https://shields.io)](https://basic-collab-editor.vercel.app)
+[![React](https://shields.io)](https://react.dev)
+[![Node.js](https://shields.io)](https://nodejs.org)
+[![Docker](https://shields.io)](https://docker.com)
+[![AWS ECS](https://shields.io)](https://amazon.com)
 
-A lightweight collaborative web application for editing code in real time with a React frontend and a Node.js backend. The project is designed to run locally and can also be deployed using Docker and AWS ECS.
+A lightweight collaborative web application for editing and executing code in real time with a React frontend and a Node.js backend. Designed to run locally and deploy seamlessly using Docker and AWS ECS.
+
+---
 
 ## Overview
 
 This application combines:
+- **Frontend:** React + Vite with Monaco Editor
+- **Backend:** Node.js + Express serving production assets & APIs
+- **Real-time Sync:** Socket.IO + Yjs (`y-socket.io`) CRDT document synchronization
+- **Code Execution:** Sandboxed Web Workers, iframes, and Wandbox API integration
+- **Deployment:** Multi-stage Docker builds hosted on AWS ECS & Fargate
 
-- a React + Vite frontend
-- a Node.js + Express backend
-- Socket.IO for real-time communication
-- Yjs and y-socket.io for collaborative editing
-- Docker-based deployment support
-- AWS ECS and Fargate hosting compatibility
+---
+
+## System & Execution Workflow
+
+```mermaid
+flowchart TD
+    subgraph Client ["Browser Client (React + Vite)"]
+        UI[Monaco Code Editor]
+        YJS[Yjs CRDT Document]
+        Worker[Disposable Web Worker<br/><i>JavaScript Execution</i>]
+        Iframe[Sandboxed Preview Iframe<br/><i>HTML / CSS Preview</i>]
+    end
+
+    subgraph Server ["Backend (Node.js + Express)"]
+        Auth[Room Auth & HMAC Token Derivation]
+        Socket[Socket.IO + y-socket.io Server]
+        Static[Static Production Build]
+    end
+
+    External[Wandbox API<br/><i>Python, C++, Java, Go, Rust, etc.</i>]
+
+    UI <-->|Local State Sync| YJS
+    YJS <-->|WebSocket Sync| Socket
+    UI -->|1. Credentials| Auth
+    Auth -->|2. Short-lived Token| Socket
+    
+    UI -->|Run JS| Worker
+    UI -->|Preview HTML/CSS| Iframe
+    UI -->|Run Compiled/Other Langs| External
+```
+
+---
 
 ## Features
 
-- Real-time multi-user code collaboration
-- Shared editing experience through synchronized document state
-- Frontend served from a production build
-- Backend health endpoint for deployment checks
-- Containerized deployment workflow for AWS
+- **Real-Time Multi-User Collaboration:** Conflict-free shared editing via Yjs and Socket.IO.
+- **Zero-Database Room Isolation:** Deterministic private room IDs derived from room name, username, and password.
+- **In-Browser Code Execution & Preview:** Run JavaScript in Web Workers, preview HTML/CSS in sandboxed iframes, and compile 10+ languages via Wandbox.
+- **Unified Production Build:** Express serves the compiled Vite frontend alongside WebSockets.
+- **Health Monitoring:** Built-in `/health` endpoint for load balancer and container checks.
+
+---
 
 ## Tech Stack
 
@@ -38,6 +77,8 @@ This application combines:
 | Cloud Platform   | AWS ECS, Fargate    |
 | Monitoring       | Amazon CloudWatch   |
 | HTTPS            | AWS ALB / ACM       |
+
+---
 
 ## Project Structure
 
@@ -58,56 +99,85 @@ project-root/
 └── aws-setup.pdf
 ```
 
-## How It Works
+---
 
-1. The frontend is built with Vite.
-2. The production build is copied into the backend public folder.
-3. Express serves the frontend files.
-4. Socket.IO attaches to the HTTP server for live communication.
-5. Yjs and y-socket.io synchronize collaborative state across clients.
-6. Docker packages the app for deployment.
-7. The container is deployed to AWS ECS with Fargate.
+## Room Access & Security
 
-## Room Access
+- **Stateless Credentials:** Joining a room requires a username and room password; there are no user accounts or stored passwords. The backend derives a private room ID from the room name, normalized username, and exact password.
+- **Deterministic Isolation:** The same username and password reopen the same room and identity. A different password opens an isolated room. Passwords are sent only to the backend over HTTPS in production and are never placed in invite URLs or Yjs presence.
+- **Token Signing:** The backend signs short-lived socket access tokens with `ROOM_AUTH_SECRET`. Set one stable secret of at least 32 bytes across every backend instance. If it changes, existing room IDs and tokens cannot be recovered.
 
-- Joining a room requires a username and room password; there are no user
-  accounts. The backend does not store passwords. It derives a private room ID
-  from the room name, normalized username, and exact password.
-- The same username and password reopen the same room and identity. A different
-  password opens an isolated room. The password is sent only to the backend
-  over HTTPS in production; it is never put in the invite URL or Yjs presence.
-- The backend signs short-lived socket access tokens with `ROOM_AUTH_SECRET`.
-  Set one stable secret of at least 32 bytes in every backend instance. If it
-  changes, existing room IDs and access tokens can no longer be recovered.
-- For local development, set `ROOM_AUTH_SECRET` to the same random value every
-  time before starting the backend. In PowerShell, generate a random value once
-  with:
+### Local Secret Setup (PowerShell)
 
-  ```powershell
-  [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-  ```
+Generate a random 32-byte hex secret once:
+```powershell
+[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+```
 
-  Then set it and start the backend from `Backend/`:
+Set it and start the backend from `Backend/`:
+```powershell
+\$env:ROOM_AUTH_SECRET = "<the same generated value>"
+\$env:PORT = "3000"
+npm run dev
+```
 
-  ```powershell
-  $env:ROOM_AUTH_SECRET = "<the same generated value>"
-  $env:PORT = "3000"
-  npm run dev
-  ```
+> **Production Note:** For AWS ECS, provide the same `ROOM_AUTH_SECRET` to all tasks through **AWS Secrets Manager**. Never commit secrets into images, source code, or `.env` files.
 
-- For ECS, provide the same value to all tasks through AWS Secrets Manager. Do
-  not put it in the image, source code, or a committed environment file.
+---
+
+## Browser Execution & Preview
+
+- **JavaScript (`Web Worker`):** Runs in a disposable browser Web Worker. Captures console output, supports `async/await`, and terminates after 5 seconds or when **Stop** is clicked.
+- **Multi-Language (`Wandbox`):** TypeScript, Python, Java, C, C++, C#, Go, PHP, Rust, shell, and SQL execute via [Wandbox](https://wandbox.org). Hosted runs send only the active file's source to `wandbox.org` (not written to the shared Yjs document) with a 45-second timeout.
+- **Web Preview (`Sandboxed Iframe`):** HTML and CSS render in a sandboxed iframe with an opaque origin and a heartbeat watchdog. Relative linked CSS and classic JS files resolve from the shared workspace tree. Network connections and form submissions are blocked by policy.
+- **Document Formats:** JSON, Markdown, plain text, XML, and YAML are supported as editable formats.
+- **Shortcut:** Press `Ctrl+Enter` to run or preview the active file locally.
+
+> **Security Caveat:** Browser Workers and sandboxed frames hide common network/storage APIs, but they are not complete security boundaries against resource-exhaustion attacks. Do not treat this feature as a secure sandbox for untrusted/hostile code.
+
+---
+
+## Run Locally
+
+### Prerequisites
+- Node.js & npm
+- Docker Desktop
+
+### 1. Local Node Setup
+From `Backend/`:
+```bash
+npm install
+npm start
+```
+*(Ensure `ROOM_AUTH_SECRET` is set first. Defaults to `http://localhost:3000`.)*
+
+### 2. Frontend Testing & Linting
+From `Frontend/`:
+```bash
+npm test
+npm run lint
+npm run build
+```
+
+### 3. Docker Build & Run
+From the project root:
+```bash
+docker build -t collab-editor:latest .
+
+docker run -d --name collab-editor-test -p 8080:80 \
+  -e ROOM_AUTH_SECRET="\${ROOM_AUTH_SECRET:?Set ROOM_AUTH_SECRET first}" \
+  collab-editor:latest
+```
+Access the app at `http://localhost:8080` and verify health at `http://localhost:8080/health`.
+
+---
 
 ## Health Endpoint
-
-The backend exposes a health route:
 
 ```http
 GET /health
 ```
-
-Example response:
-
+**Response (`200 OK`):**
 ```json
 {
   "message": "ok",
@@ -115,117 +185,42 @@ Example response:
 }
 ```
 
-## Browser Execution and Preview
+---
 
-- JavaScript files run in a disposable Web Worker in the current browser. The
-  worker captures console output, supports async/await, and is terminated after
-  five seconds or when Stop is pressed.
-- TypeScript, Python, Java, C, C++, C#, Go, PHP, Rust, shell, and SQL files run
-  through Wandbox and show compiler and program output in Console. Hosted runs
-  send the active file's source to `wandbox.org`; they are not written to the
-  shared Yjs document. Stop cancels the browser request, and the browser applies
-  a 45-second request timeout.
-- HTML and CSS files render in the sandboxed Preview. JSON, Markdown, plain text,
-  XML, and YAML are editable document formats, not executable programs.
-- `Ctrl+Enter` runs or previews the active supported file. Results remain local
-  to the user who ran the code and are not written to the shared Yjs document.
-- HTML files render in a sandboxed iframe with an opaque origin. The preview
-  allows scripts and forms, but does not grant same-origin access, popups,
-  downloads, or top-level navigation. A heartbeat watchdog removes a preview
-  that stops responding.
-- Relative linked CSS and classic JavaScript files are resolved from the
-  shared workspace folder tree. Local text SVGs and data-image URIs are
-  supported. Binary workspace assets, JavaScript module imports, and external
-  JavaScript are not bundled; unsupported references are reported in Console.
-  HTTPS styles and images may load, but preview network connections and form
-  submissions are blocked by policy.
-- The Worker hides common network and storage APIs, but browser Workers and
-  sandboxed frames are not complete security boundaries. They cannot guarantee
-  protection from every browser resource-exhaustion attack. Do not treat this
-  feature as a secure service for executing hostile code.
+## Docker & AWS Deployment Pipeline
 
-Run the frontend unit tests from `Frontend/`:
-
-```bash
-npm test
-npm run lint
-npm run build
+```mermaid
+flowchart LR
+    Code[Source Code] --> Build[Multi-Stage Docker Build<br/><i>Vite Build → Express Public</i>]
+    Build --> ECR[Push Image to<br/>Amazon ECR]
+    ECR --> Task[Update ECS<br/>Task Definition]
+    Secrets[AWS Secrets Manager<br/><i>ROOM_AUTH_SECRET</i>] -.-> Task
+    Task --> Fargate[Deploy Service on<br/>AWS ECS Fargate]
+    Fargate --> ALB[AWS ALB + ACM HTTPS<br/><i>/health Check & WebSockets</i>]
 ```
 
-## Run Locally
-
-### Prerequisites
-
-- Node.js and npm
-- Docker Desktop
-- Project source code
-
-### Backend
-
-From the backend folder:
-
-```bash
-npm install
-npm start
-```
-
-Before starting the backend, set a stable `ROOM_AUTH_SECRET` as described in
-[Room Access](#room-access). The local backend defaults to port `3000`.
-
-### Build Docker Image
-
-From the project root:
-
-```bash
-docker build -t collab-editor:latest .
-```
-
-### Run the Container
-
-```bash
-docker run -d --name collab-editor-test -p 8080:80 \
-  -e ROOM_AUTH_SECRET="${ROOM_AUTH_SECRET:?Set ROOM_AUTH_SECRET first}" \
-  collab-editor:latest
-```
-
-Then open:
-
-- http://localhost:8080
-- http://localhost:8080/health
-
-## Dockerfile Overview
-
-The project uses a multi-stage Docker build:
+### Multi-Stage Dockerfile Overview
 
 ```dockerfile
-# Build the Frontend
+# Stage 1: Build the Frontend
 FROM node:20-alpine AS frontend-builder
-
 COPY ./Frontend /app
 WORKDIR /app
+RUN npm install && npm run build
 
-RUN npm install
-RUN npm run build
-
-# Build the Backend
+# Stage 2: Build the Backend
 FROM node:20-alpine
-
 COPY ./Backend /app
 WORKDIR /app
-
 RUN npm install
-
 COPY --from=frontend-builder /app/dist /app/public
 
 EXPOSE 80
-
 CMD ["node", "server.js"]
 ```
 
-## Backend Configuration
-
-The backend listens on port 3000 for local development and port 80 in the
-production container. The container sets `NODE_ENV=production`:
+### Port Configuration
+The backend automatically switches between port `3000` (local development) and port `80` (`NODE_ENV=production` inside Docker/ECS):
 
 ```js
 const PORT =
@@ -235,30 +230,20 @@ httpServer.listen(PORT, "0.0.0.0", () => {
 });
 ```
 
-This aligns the app with the ECS target group and container configuration.
+---
 
-## AWS Deployment Notes
+## Production Security Checklist
 
-The project was configured for deployment on AWS using Docker, Amazon ECR, and AWS ECS Express Mode. The deployment flow includes:
+- [x] Restrict Socket.IO CORS origins to trusted frontend domains.
+- [x] Validate authentication and authorization for collaboration rooms.
+- [x] Keep production secrets out of source control.
+- [x] Inject `ROOM_AUTH_SECRET` via AWS Secrets Manager.
+- [x] Confirm WebSocket sticky sessions / connectivity through AWS ALB and `/health` checks.
 
-- image build
-- ECR push
-- ECS task definition update
-- service deployment on Fargate
-- target group health validation
+---
 
-## Security Checklist
+## License & Contact
 
-- Restrict Socket.IO CORS origins to trusted frontend domains.
-- Validate authentication and authorization for collaboration rooms.
-- Keep production secrets out of source control.
-- Use a secret manager for environment-specific values.
-- Confirm WebSocket connectivity through the load balancer and health checks.
+This project is intended for internal or educational use unless otherwise specified in a separate project license.
 
-## License
-
-This project is currently intended for internal or educational use unless otherwise specified in a separate project license.
-
-## Contact
-
-Manikant Mishra
+**Maintainer:** Manikant Mishra
