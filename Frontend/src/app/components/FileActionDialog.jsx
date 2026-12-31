@@ -28,6 +28,15 @@ export default function FileActionDialog({ dialog, onClose, onConfirm }) {
     if (dialog && dialog.type !== "delete") inputRef.current?.focus();
   }, [dialog, details]);
 
+  useEffect(() => {
+    if (!dialog) return undefined;
+    const handleKey = (event) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [dialog, onClose]);
+
   if (!dialog || !details) return null;
   const { Icon } = details;
   const deleting = dialog.type === "delete";

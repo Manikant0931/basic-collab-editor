@@ -44,20 +44,52 @@ function readFiles(fileMap) {
   );
 }
 
-export function useCollaborativeWorkspace(username, room) {
-  const ydoc = useMemo(() => new Y.Doc(), []);
+function encodeUpdate(update) {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < update.length; i += chunkSize) {
+    binary += String.fromCharCode(...update.subarray(i, i + chunkSize));
+  }
+  return `b64:${btoa(binary)}`;
+}
+
+function decodeUpdate(raw) {
+  if (raw.startsWith("b64:")) {
+    const binary = atob(raw.slice(4));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+  }
+  return Uint8Array.from(JSON.parse(raw));
+}
+
+export function useCollaborativeWorkspace(
+  access,
+  room,
+  onSameIdentityJoin,
+  onConnectionError,
+) {
+  const roomKey = access?.roomId || "";
+  const ydoc = useMemo(() => new Y.Doc(), [roomKey]);
   const [files, setFiles] = useState([]);
   const [users, setUsers] = useState([]);
   const [connection, setConnection] = useState("connecting");
   const [synced, setSynced] = useState(false);
   const [saveState, setSaveState] = useState("saved");
   const saveTimer = useRef(null);
+  const identityJoinHandler = useRef(onSameIdentityJoin);
+  identityJoinHandler.current = onSameIdentityJoin;
+  const connectionErrorHandler = useRef(onConnectionError);
+  connectionErrorHandler.current = onConnectionError;
 
   useEffect(() => {
-    const storageKey = `browser-ide:${room}`;
+    if (!roomKey) return undefined;
+    const storageKey = `browser-ide:${room}:${roomKey}`;
     try {
       const cached = window.localStorage.getItem(storageKey);
-      if (cached) Y.applyUpdate(ydoc, Uint8Array.from(JSON.parse(cached)));
+      if (cached) Y.applyUpdate(ydoc, decodeUpdate(cached));
     } catch {
       window.localStorage.removeItem(storageKey);
     }
@@ -67,8 +99,10 @@ export function useCollaborativeWorkspace(username, room) {
       window.clearTimeout(saveTimer.current);
       saveTimer.current = window.setTimeout(() => {
         try {
-          const update = Array.from(Y.encodeStateAsUpdate(ydoc));
-          window.localStorage.setItem(storageKey, JSON.stringify(update));
+          window.localStorage.setItem(
+            storageKey,
+            encodeUpdate(Y.encodeStateAsUpdate(ydoc)),
+          );
           setSaveState("saved");
         } catch {
           setSaveState("error");
@@ -81,10 +115,10 @@ export function useCollaborativeWorkspace(username, room) {
       ydoc.off("update", persist);
       window.clearTimeout(saveTimer.current);
     };
-  }, [room, ydoc]);
+  }, [roomKey, room, ydoc]);
 
   useEffect(() => {
-    if (!username) return undefined;
+    if (!access?.username || !access.roomId || !access.token) return undefined;
 
     const fileMap = ydoc.getMap(FILES_MAP);
     const updateFiles = () => setFiles(readFiles(fileMap));
@@ -99,27 +133,60 @@ export function useCollaborativeWorkspace(username, room) {
     updateFiles();
     fileMap.observe(updateFiles);
 
-    const provider = new SocketIOProvider("/", room, ydoc, {
+    const provider = new SocketIOProvider("/", access.roomId, ydoc, {
       autoConnect: true,
       resyncInterval: 5000,
+      auth: { token: access.token, roomId: access.roomId },
     });
+    const seenSessions = new Set([access.sessionId]);
+    let initialPresenceReceived = false;
     const updateUsers = () => {
       const nextUsers = Array.from(provider.awareness.getStates().entries())
         .filter(([, state]) => state.user?.username?.trim())
         .map(([clientId, state]) => ({
           username: state.user.username.trim(),
+          identityId: state.user.identityId,
+          sessionId: state.user.sessionId,
           clientId,
-          isLocal: clientId === provider.awareness.clientID,
+          isLocal: state.user.sessionId === access.sessionId,
         }));
+      if (initialPresenceReceived) {
+        nextUsers.forEach((user) => {
+          if (seenSessions.has(user.sessionId)) return;
+          seenSessions.add(user.sessionId);
+          if (
+            user.identityId === access.identityId &&
+            user.sessionId !== access.sessionId
+          ) {
+            identityJoinHandler.current?.(user.username);
+          }
+        });
+      } else {
+        nextUsers.forEach((user) => seenSessions.add(user.sessionId));
+        initialPresenceReceived = true;
+      }
       setUsers(nextUsers);
     };
     const handleStatus = ({ status }) => setConnection(status);
     const handleSynced = (nextSynced) => setSynced(nextSynced);
+    const handleConnectError = (error) => {
+      setConnection("disconnected");
+      if (/credentials|token/i.test(error?.message || "")) {
+        connectionErrorHandler.current?.(
+          "Session expired or credentials rejected. Reload to rejoin the room.",
+        );
+      }
+    };
 
-    provider.awareness.setLocalStateField("user", { username });
+    provider.awareness.setLocalStateField("user", {
+      username: access.username,
+      identityId: access.identityId,
+      sessionId: access.sessionId,
+    });
     provider.awareness.on("change", updateUsers);
     provider.on("status", handleStatus);
     provider.on("synced", handleSynced);
+    provider.socket?.on("connect_error", handleConnectError);
     setConnection("connecting");
     setSynced(Boolean(provider.synced));
     updateUsers();
@@ -134,10 +201,11 @@ export function useCollaborativeWorkspace(username, room) {
       provider.awareness.off("change", updateUsers);
       provider.off("status", handleStatus);
       provider.off("synced", handleSynced);
+      provider.socket?.off("connect_error", handleConnectError);
       provider.destroy();
       window.removeEventListener("beforeunload", handleBeforeUnload);
     };
-  }, [room, username, ydoc]);
+  }, [access, room, ydoc]);
 
   const getText = useCallback(
     (fileId) =>
@@ -177,15 +245,6 @@ export function useCollaborativeWorkspace(username, room) {
     [ydoc],
   );
 
-  const updateLanguage = useCallback(
-    (item, language) => {
-      const fileMap = ydoc.getMap(FILES_MAP);
-      const current = fileMap.get(item.id);
-      if (current) fileMap.set(item.id, { ...current, language });
-    },
-    [ydoc],
-  );
-
   const deleteItem = useCallback(
     (itemId) => {
       const fileMap = ydoc.getMap(FILES_MAP);
@@ -207,17 +266,17 @@ export function useCollaborativeWorkspace(username, room) {
   );
 
   const saveNow = useCallback(() => {
+    if (!roomKey) return;
     try {
-      const update = Array.from(Y.encodeStateAsUpdate(ydoc));
       window.localStorage.setItem(
-        `browser-ide:${room}`,
-        JSON.stringify(update),
+        `browser-ide:${room}:${roomKey}`,
+        encodeUpdate(Y.encodeStateAsUpdate(ydoc)),
       );
       setSaveState("saved");
     } catch {
       setSaveState("error");
     }
-  }, [room, ydoc]);
+  }, [roomKey, room, ydoc]);
 
   return {
     ydoc,
@@ -230,7 +289,6 @@ export function useCollaborativeWorkspace(username, room) {
     createFile,
     createFolder,
     renameItem,
-    updateLanguage,
     deleteItem,
     saveNow,
   };

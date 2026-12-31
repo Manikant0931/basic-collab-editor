@@ -7,17 +7,32 @@ import {
   FileText,
   Folder,
   FolderOpen,
+  Pencil,
   Plus,
   Search,
-  Settings2,
   X,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 
 function FileGlyph({ name }) {
   const extension = name.split(".").pop()?.toLowerCase();
+  if (["js", "jsx", "mjs", "cjs"].includes(extension)) {
+    return <FileCode2 size={15} className="file-glyph js" />;
+  }
+  if (["ts", "tsx"].includes(extension)) {
+    return <FileCode2 size={15} className="file-glyph ts" />;
+  }
+  if (["html", "htm", "svg"].includes(extension)) {
+    return <FileCode2 size={15} className="file-glyph html" />;
+  }
+  if (["css", "scss", "less"].includes(extension)) {
+    return <FileCode2 size={15} className="file-glyph css" />;
+  }
+  if (extension === "py") {
+    return <FileCode2 size={15} className="file-glyph py" />;
+  }
   if (
-    ["js", "jsx", "ts", "tsx", "py", "java", "go", "rs", "cpp", "c"].includes(
+    ["java", "go", "rs", "cpp", "c", "cs", "php", "sh", "sql"].includes(
       extension,
     )
   ) {
@@ -25,7 +40,7 @@ function FileGlyph({ name }) {
   }
   if (extension === "json")
     return <FileJson2 size={15} className="file-glyph json" />;
-  if (["md", "txt"].includes(extension))
+  if (["md", "txt", "yaml", "yml", "xml"].includes(extension))
     return <FileText size={15} className="file-glyph text" />;
   return <File size={15} className="file-glyph" />;
 }
@@ -78,7 +93,11 @@ function FileTree({
                 ) : (
                   <ChevronRight size={14} />
                 )}
-                {isExpanded ? <FolderOpen size={15} /> : <Folder size={15} />}
+                {isExpanded ? (
+                  <FolderOpen size={15} className="folder-icon" />
+                ) : (
+                  <Folder size={15} className="folder-icon" />
+                )}
                 <span>{item.name}</span>
               </button>
             ) : (
@@ -111,15 +130,15 @@ function FileTree({
                   </button>
                 </>
               )}
+              <button
+                type="button"
+                title="Rename"
+                onClick={() => onRename(item)}
+              >
+                <Pencil size={13} />
+              </button>
               {item.id !== "main" && (
                 <>
-                  <button
-                    type="button"
-                    title="Rename"
-                    onClick={() => onRename(item)}
-                  >
-                    <Settings2 size={13} />
-                  </button>
                   <button
                     type="button"
                     title="Delete"
@@ -151,10 +170,17 @@ export default function Explorer({
   onDelete,
   theme,
   onThemeChange,
-  language,
-  onLanguageChange,
   minimap,
   onMinimapChange,
+  fontSize,
+  onFontSizeChange,
+  tabSize,
+  onTabSizeChange,
+  wordWrap,
+  onWordWrapChange,
+  keybindings,
+  onKeybindingCapture,
+  onResetKeybindings,
 }) {
   const [expanded, setExpanded] = useState(() => new Set(["root"]));
   const [query, setQuery] = useState("");
@@ -243,7 +269,26 @@ export default function Explorer({
               onChange={(event) => setQuery(event.target.value)}
               placeholder="Search in files"
             />
+            {query && (
+              <button
+                type="button"
+                className="search-clear"
+                aria-label="Clear search"
+                onClick={() => setQuery("")}
+              >
+                <X size={13} />
+              </button>
+            )}
           </div>
+          {query.trim() && (
+            <div className="search-meta">
+              <span>
+                {searchResults.length}{" "}
+                {searchResults.length === 1 ? "match" : "matches"}
+              </span>
+              {searchResults.length === 100 && <span>first 100 shown</span>}
+            </div>
+          )}
           <div className="search-results">
             {!query.trim() && (
               <p className="muted-copy">Search the shared project contents.</p>
@@ -260,7 +305,7 @@ export default function Explorer({
               >
                 <strong>
                   <FileGlyph name={result.item.name} /> {result.item.name}
-                  <small>:{result.line}</small>
+                  <small>L{result.line}</small>
                 </strong>
                 <span>{result.preview}</span>
               </button>
@@ -281,47 +326,86 @@ export default function Explorer({
 
       {view === "settings" && (
         <div className="sidebar-content settings-form">
-          <label className="setting-row">
-            <span>Color theme</span>
-            <select
-              value={theme}
-              onChange={(event) => onThemeChange(event.target.value)}
-            >
-              <option value="dark">Dark</option>
-              <option value="light">Light</option>
-            </select>
-          </label>
-          <label className="setting-row">
-            <span>Editor language</span>
-            <select
-              value={language}
-              onChange={(event) => onLanguageChange(event.target.value)}
-            >
-              {[
-                "javascript",
-                "typescript",
-                "python",
-                "java",
-                "html",
-                "css",
-                "json",
-                "markdown",
-                "plaintext",
-              ].map((item) => (
-                <option key={item} value={item}>
-                  {item}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="setting-row">
-            <span>Show minimap</span>
-            <input
-              type="checkbox"
-              checked={minimap}
-              onChange={(event) => onMinimapChange(event.target.checked)}
-            />
-          </label>
+          <div className="settings-group">
+            <label className="setting-row">
+              <span>Color theme</span>
+              <select
+                value={theme}
+                onChange={(event) => onThemeChange(event.target.value)}
+              >
+                <option value="dark">Dark</option>
+                <option value="light">Light</option>
+              </select>
+            </label>
+            <label className="setting-row">
+              <span>Show minimap</span>
+              <input
+                type="checkbox"
+                checked={minimap}
+                onChange={(event) => onMinimapChange(event.target.checked)}
+              />
+            </label>
+            <label className="setting-row">
+              <span>Font size</span>
+              <input
+                type="number"
+                min="10"
+                max="24"
+                step="1"
+                value={fontSize}
+                onChange={(event) => onFontSizeChange(Number(event.target.value))}
+              />
+            </label>
+            <label className="setting-row">
+              <span>Tab size</span>
+              <select
+                value={tabSize}
+                onChange={(event) => onTabSizeChange(Number(event.target.value))}
+              >
+                {[2, 4, 8].map((size) => (
+                  <option key={size} value={size}>
+                    {size} spaces
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="setting-row">
+              <span>Word wrap</span>
+              <input
+                type="checkbox"
+                checked={wordWrap}
+                onChange={(event) => onWordWrapChange(event.target.checked)}
+              />
+            </label>
+          </div>
+          <section className="settings-keybindings" aria-label="Keybindings">
+            <div className="settings-keybindings-heading">
+              <strong>Keybindings</strong>
+              <button type="button" onClick={onResetKeybindings}>
+                Reset
+              </button>
+            </div>
+            {[
+              ["run", "Run"],
+              ["save", "Save"],
+              ["search", "Search"],
+              ["sidebar", "Toggle sidebar"],
+              ["panel", "Toggle panel"],
+            ].map(([action, label]) => (
+              <label className="setting-row keybinding-row" key={action}>
+                <span>{label}</span>
+                <input
+                  type="text"
+                  readOnly
+                  data-keybinding-input
+                  aria-label={`${label} keybinding`}
+                  title="Press a key combination to assign"
+                  value={keybindings[action] || "Unassigned"}
+                  onKeyDown={(event) => onKeybindingCapture(action, event)}
+                />
+              </label>
+            ))}
+          </section>
         </div>
       )}
     </aside>

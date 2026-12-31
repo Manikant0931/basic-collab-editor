@@ -1,2 +1,5 @@
 .env
+.env.*
+.vercel
 node_modules
+Frontend/dist

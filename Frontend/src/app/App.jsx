@@ -8,6 +8,7 @@ import {
   buildCssPreviewDocument,
   buildPreviewDocument,
 } from "../execution/previewDocument.js";
+import { WandboxExecutionController } from "../execution/wandboxExecutionController.js";
 import "./App.css";
 import Explorer from "./components/Explorer.jsx";
 import FileActionDialog from "./components/FileActionDialog.jsx";
@@ -21,12 +22,68 @@ import {
 } from "./components/IdeChrome.jsx";
 import {
   ROOT_FILE_ID,
+  languageForFilename,
   useCollaborativeWorkspace,
 } from "./useCollaborativeWorkspace.js";
 
 const DEFAULT_ROOM = "monaco";
 const PREFERENCES_KEY = "browser-ide:preferences";
 const PREVIEW_WATCHDOG_MS = 5_000;
+const DEFAULT_KEYBINDINGS = {
+  run: "Ctrl+Enter",
+  save: "Ctrl+S",
+  search: "Ctrl+Shift+F",
+  sidebar: "Ctrl+B",
+  panel: "Ctrl+J",
+};
+
+const TAB_DOT_COLORS = {
+  javascript: "#f0c954",
+  typescript: "#5ea3e8",
+  html: "#eb7c52",
+  css: "#56c2d6",
+  python: "#6ab57e",
+  json: "#8eb6ea",
+  markdown: "#9dc79e",
+  java: "#e09f5e",
+  c: "#7ba7d4",
+  cpp: "#7ba7d4",
+  csharp: "#9b87d4",
+  go: "#5cc8d7",
+  rust: "#df8861",
+  php: "#9690d8",
+  shell: "#84c288",
+  sql: "#e3b567",
+};
+
+function formatKeybinding(event) {
+  if (["Control", "Meta", "Alt", "Shift"].includes(event.key)) return "";
+  if (!event.ctrlKey && !event.metaKey && !event.altKey) return "";
+
+  const modifiers = [];
+  if (event.ctrlKey || event.metaKey) modifiers.push("Ctrl");
+  if (event.altKey) modifiers.push("Alt");
+  if (event.shiftKey) modifiers.push("Shift");
+  const key =
+    event.key === " "
+      ? "Space"
+      : event.key.length === 1
+        ? event.key.toUpperCase()
+        : event.key;
+  return [...modifiers, key].join("+");
+}
+
+function readKeybindings(saved = {}) {
+  const bindings = saved && typeof saved === "object" ? saved : {};
+  return Object.fromEntries(
+    Object.entries(DEFAULT_KEYBINDINGS).map(([action, fallback]) => [
+      action,
+      typeof bindings[action] === "string" && bindings[action].length <= 32
+        ? bindings[action]
+        : fallback,
+    ]),
+  );
+}
 
 function expirePreviewRun(runId, refs) {
   if (refs.previewRunIdRef.current !== runId) return;
@@ -61,15 +118,35 @@ function App() {
     () => new URLSearchParams(window.location.search),
     [],
   );
-  const [username, setUsername] = useState(initialQuery.get("username") || "");
   const [room] = useState(initialQuery.get("room") || DEFAULT_ROOM);
-  const workspace = useCollaborativeWorkspace(username, room);
+  const [roomAccess, setRoomAccess] = useState(null);
+  const [joinError, setJoinError] = useState("");
+  const [joining, setJoining] = useState(false);
+  const [toast, setToast] = useState("");
+  const username = roomAccess?.username || "";
+  const notifySameIdentity = useCallback(
+    (name) =>
+      setToast(`Another session joined with the same credentials as ${name}.`),
+    [],
+  );
+  const notifyConnectionError = useCallback((message) => setToast(message), []);
+  const workspace = useCollaborativeWorkspace(
+    roomAccess,
+    room,
+    notifySameIdentity,
+    notifyConnectionError,
+  );
   const { getText, saveNow } = workspace;
   const [activeFileId, setActiveFileId] = useState(ROOT_FILE_ID);
   const [openFileIds, setOpenFileIds] = useState([ROOT_FILE_ID]);
   const [activeView, setActiveView] = useState("explorer");
   const [theme, setTheme] = useState("dark");
   const [minimap, setMinimap] = useState(true);
+  const [fontSize, setFontSize] = useState(13);
+  const [tabSize, setTabSize] = useState(2);
+  const [wordWrap, setWordWrap] = useState(false);
+  const [keybindings, setKeybindings] = useState(DEFAULT_KEYBINDINGS);
+  const [preferencesLoaded, setPreferencesLoaded] = useState(false);
   const [panelTab, setPanelTab] = useState("console");
   const [panelOpen, setPanelOpen] = useState(true);
   const [panelHeight, setPanelHeight] = useState(210);
@@ -84,7 +161,6 @@ function App() {
   const [executionEvents, setExecutionEvents] = useState([]);
   const [previewSrcDoc, setPreviewSrcDoc] = useState("");
   const [previewRunId, setPreviewRunId] = useState(null);
-  const [toast, setToast] = useState("");
   const [copied, setCopied] = useState(false);
   const [fileDialog, setFileDialog] = useState(null);
   const editorRef = useRef(null);
@@ -93,6 +169,7 @@ function App() {
   const bindingRef = useRef(null);
   const fileInputRef = useRef(null);
   const executionControllerRef = useRef(null);
+  const hostedExecutionControllerRef = useRef(null);
   const runHandlerRef = useRef(null);
   const previewFrameRef = useRef(null);
   const previewRunIdRef = useRef(null);
@@ -100,7 +177,9 @@ function App() {
   const previewHeartbeatSeenRef = useRef(false);
   const previewOutputRef = useRef({ entries: 0, characters: 0 });
   const activeFile = workspace.files.find((file) => file.id === activeFileId);
-  const activeLanguage = activeFile?.language || "javascript";
+  const activeLanguage = activeFile
+    ? languageForFilename(activeFile.name)
+    : "plaintext";
 
   useEffect(() => {
     const preferences = readPreferences();
@@ -110,6 +189,21 @@ function App() {
     setPanelOpen(preferences.panelOpen ?? true);
     setPanelHeight(preferences.panelHeight || 210);
     setSidebarWidth(preferences.sidebarWidth || 252);
+    const savedFontSize = Number(preferences.fontSize);
+    setFontSize(
+      Number.isInteger(savedFontSize) &&
+        savedFontSize >= 10 &&
+        savedFontSize <= 24
+        ? savedFontSize
+        : 13,
+    );
+    const savedTabSize = Number(preferences.tabSize);
+    setTabSize([2, 4, 8].includes(savedTabSize) ? savedTabSize : 2);
+    setWordWrap(
+      typeof preferences.wordWrap === "boolean" ? preferences.wordWrap : false,
+    );
+    setKeybindings(readKeybindings(preferences.keybindings));
+    setPreferencesLoaded(true);
   }, []);
 
   useEffect(() => {
@@ -197,6 +291,7 @@ function App() {
   useEffect(() => () => window.clearTimeout(previewTimerRef.current), []);
 
   useEffect(() => {
+    if (!preferencesLoaded) return;
     window.localStorage.setItem(
       PREFERENCES_KEY,
       JSON.stringify({
@@ -206,9 +301,25 @@ function App() {
         panelOpen,
         panelHeight,
         sidebarWidth,
+        fontSize,
+        tabSize,
+        wordWrap,
+        keybindings,
       }),
     );
-  }, [activeView, minimap, panelHeight, panelOpen, sidebarWidth, theme]);
+  }, [
+    activeView,
+    fontSize,
+    keybindings,
+    minimap,
+    panelHeight,
+    panelOpen,
+    preferencesLoaded,
+    sidebarWidth,
+    tabSize,
+    theme,
+    wordWrap,
+  ]);
 
   useEffect(() => {
     if (!workspace.files.some((file) => file.id === activeFileId)) {
@@ -251,19 +362,62 @@ function App() {
         else if (event.type === "complete") setExecutionState("completed");
         else if (event.type === "stopped") setExecutionState("stopped");
         else if (event.type === "timeout") setExecutionState("timeout");
+        else if (event.type === "unsupported") setExecutionState("error");
         else if (["runtime-error", "worker-error"].includes(event.type)) {
           setExecutionState("error");
         }
       },
     });
+    const hostedController = new WandboxExecutionController({
+      onEvent: (event) => {
+        setExecutionEvents((current) => [...current, event].slice(-320));
+        if (event.type === "started") setExecutionState("running");
+        else if (event.type === "complete") setExecutionState("completed");
+        else if (event.type === "stopped") setExecutionState("stopped");
+        else if (event.type === "timeout") setExecutionState("timeout");
+        else if (["runtime-error", "unsupported"].includes(event.type)) {
+          setExecutionState("error");
+        }
+      },
+    });
     executionControllerRef.current = controller;
+    hostedExecutionControllerRef.current = hostedController;
     return () => {
       controller.dispose();
+      hostedController.dispose();
       executionControllerRef.current = null;
+      hostedExecutionControllerRef.current = null;
     };
   }, []);
 
   const notify = useCallback((message) => setToast(message), []);
+
+  const updateKeybinding = (action, shortcut) => {
+    const conflict = Object.entries(keybindings).find(
+      ([otherAction, assigned]) =>
+        otherAction !== action && assigned === shortcut,
+    );
+    if (shortcut && conflict) {
+      notify(`That shortcut is already assigned to ${conflict[0]}.`);
+      return;
+    }
+    setKeybindings((current) => ({ ...current, [action]: shortcut }));
+  };
+
+  const captureKeybinding = (action, event) => {
+    event.stopPropagation();
+    event.nativeEvent.stopImmediatePropagation();
+    if (event.key === "Backspace" || event.key === "Delete") {
+      event.preventDefault();
+      updateKeybinding(action, "");
+      return;
+    }
+    const shortcut = formatKeybinding(event);
+    if (shortcut) {
+      event.preventDefault();
+      updateKeybinding(action, shortcut);
+    }
+  };
 
   const openFile = (fileId) => {
     activeFileIdRef.current = fileId;
@@ -323,41 +477,76 @@ function App() {
 
   useEffect(() => {
     const handleShortcut = (event) => {
-      const command = event.ctrlKey || event.metaKey;
-      if (command && event.key === "Enter") {
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      const formField = target?.closest(
+        "input, textarea, select, [contenteditable='true']",
+      );
+      if (
+        target?.closest("[data-keybinding-input]") ||
+        (formField && !target.closest(".monaco-editor"))
+      ) {
+        return;
+      }
+      const shortcut = formatKeybinding(event);
+      if (!shortcut) return;
+      if (shortcut === keybindings.run) {
         event.preventDefault();
         runHandlerRef.current?.();
-      } else if (command && event.key.toLowerCase() === "s") {
+      } else if (shortcut === keybindings.save) {
         event.preventDefault();
         saveNow();
-      } else if (command && event.shiftKey && event.key.toLowerCase() === "f") {
+      } else if (shortcut === keybindings.search) {
         event.preventDefault();
         setActiveView("search");
-      } else if (command && event.key.toLowerCase() === "b") {
+      } else if (shortcut === keybindings.sidebar) {
         event.preventDefault();
         if (window.matchMedia("(max-width: 620px)").matches) {
           setMobileSidebarOpen((open) => !open);
         } else {
           setSidebarCollapsed((collapsed) => !collapsed);
         }
-      } else if (command && event.key.toLowerCase() === "j") {
+      } else if (shortcut === keybindings.panel) {
         event.preventDefault();
         setPanelOpen((open) => !open);
       }
     };
-    window.addEventListener("keydown", handleShortcut);
-    return () => window.removeEventListener("keydown", handleShortcut);
-  }, [saveNow]);
+    window.addEventListener("keydown", handleShortcut, true);
+    return () => window.removeEventListener("keydown", handleShortcut, true);
+  }, [keybindings, saveNow]);
 
-  const handleJoin = (event) => {
+  const handleJoin = async (event) => {
     event.preventDefault();
-    const nextUsername = event.currentTarget.username.value.trim();
-    if (!nextUsername) return;
-    const params = new URLSearchParams(window.location.search);
-    params.set("room", room);
-    params.set("username", nextUsername);
-    window.history.pushState({}, "", `?${params.toString()}`);
-    setUsername(nextUsername);
+    const form = event.currentTarget;
+    const formData = new FormData(form);
+    const nextUsername = String(formData.get("username") || "").trim();
+    const password = String(formData.get("password") || "");
+    if (!nextUsername || !password) return;
+
+    setJoinError("");
+    setJoining(true);
+    try {
+      const response = await window.fetch("/api/room-access", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ room, username: nextUsername, password }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(result.error || "Could not open this room.");
+      }
+
+      const params = new URLSearchParams(window.location.search);
+      params.set("room", room);
+      params.delete("username");
+      window.history.replaceState({}, "", `?${params.toString()}`);
+      setRoomAccess(result);
+      form.reset();
+    } catch (error) {
+      setJoinError(error.message || "Could not open this room.");
+      form.reset();
+    } finally {
+      setJoining(false);
+    }
   };
 
   const handleShare = async () => {
@@ -375,19 +564,11 @@ function App() {
   };
 
   const handleRun = () => {
-    if (executionState === "running") {
-      if (previewRunIdRef.current) {
-        window.clearTimeout(previewTimerRef.current);
-        previewRunIdRef.current = null;
-        setPreviewSrcDoc("");
-      } else {
-        executionControllerRef.current?.stop();
-      }
-    }
     const executionFileId =
       activeFileIdRef.current || editorFileIdRef.current || activeFileId;
     const file = workspace.files.find((item) => item.id === executionFileId);
-    const isPreview = file?.language === "html" || file?.language === "css";
+    const fileLanguage = file ? languageForFilename(file.name) : "plaintext";
+    const isPreview = fileLanguage === "html" || fileLanguage === "css";
     setPanelTab(isPreview ? "preview" : "console");
     setPanelOpen(true);
     setExecutionEvents([]);
@@ -410,11 +591,11 @@ function App() {
         ? editorModel.getValue()
         : workspace.getText(file.id).toString();
 
-    if (file.language === "html" || file.language === "css") {
+    if (fileLanguage === "html" || fileLanguage === "css") {
       const runId = createRunId();
       try {
         const result =
-          file.language === "html"
+          fileLanguage === "html"
             ? buildPreviewDocument({
                 html: code,
                 activeFileId: file.id,
@@ -460,14 +641,8 @@ function App() {
       return;
     }
 
-    if (file.language !== "javascript") {
-      setExecutionState("error");
-      setExecutionEvents([
-        {
-          type: "unsupported",
-          message: `JavaScript execution is not available for ${file.language}.`,
-        },
-      ]);
+    if (fileLanguage !== "javascript") {
+      hostedExecutionControllerRef.current?.run(code, fileLanguage);
       return;
     }
 
@@ -486,6 +661,7 @@ function App() {
       return;
     }
     executionControllerRef.current?.stop();
+    hostedExecutionControllerRef.current?.stop();
   };
 
   const handlePreviewLoad = () => {
@@ -613,7 +789,6 @@ function App() {
           firstImportedFileId ||= id;
           const text = workspace.getText(id);
           if (item.contents) text.insert(0, item.contents);
-          if (item.language) workspace.updateLanguage({ id }, item.language);
         });
       openFile(firstImportedFileId || ROOT_FILE_ID);
       notify("Workspace imported");
@@ -653,7 +828,16 @@ function App() {
     window.addEventListener("pointerup", stop);
   };
 
-  if (!username) return <JoinScreen room={room} onJoin={handleJoin} />;
+  if (!roomAccess) {
+    return (
+      <JoinScreen
+        room={room}
+        onJoin={handleJoin}
+        error={joinError}
+        joining={joining}
+      />
+    );
+  }
 
   return (
     <main
@@ -714,12 +898,19 @@ function App() {
             onDelete={handleDelete}
             theme={theme}
             onThemeChange={setTheme}
-            language={activeLanguage}
-            onLanguageChange={(language) =>
-              activeFile && workspace.updateLanguage(activeFile, language)
-            }
             minimap={minimap}
             onMinimapChange={setMinimap}
+            fontSize={fontSize}
+            onFontSizeChange={(value) =>
+              setFontSize(Math.min(24, Math.max(10, value)))
+            }
+            tabSize={tabSize}
+            onTabSizeChange={setTabSize}
+            wordWrap={wordWrap}
+            onWordWrapChange={setWordWrap}
+            keybindings={keybindings}
+            onKeybindingCapture={captureKeybinding}
+            onResetKeybindings={() => setKeybindings(DEFAULT_KEYBINDINGS)}
           />
           <div
             className="sidebar-resize-handle"
@@ -750,8 +941,15 @@ function App() {
                           openFile(file.id);
                       }}
                     >
-                      <span className="tab-language-dot" />
-                      {file.name}
+                      <span
+                        className="tab-language-dot"
+                        style={{
+                          background:
+                            TAB_DOT_COLORS[languageForFilename(file.name)] ||
+                            "#e0b766",
+                        }}
+                      />
+                      <span className="tab-name">{file.name}</span>
                       {file.id === activeFileId &&
                         workspace.saveState !== "saved" && (
                           <span
@@ -797,6 +995,7 @@ function App() {
                 <span>workspace</span>
                 <span>/</span>
                 <strong>{activeFile?.name || "main.js"}</strong>
+                <span className="breadcrumb-lang">{activeLanguage}</span>
                 <span className="breadcrumb-sync">
                   <Check size={12} /> synced
                 </span>
@@ -815,16 +1014,16 @@ function App() {
                       automaticLayout: true,
                       minimap: { enabled: minimap },
                       lineNumbers: "on",
-                      fontSize: 13,
+                      fontSize,
                       fontFamily:
-                        "'IBM Plex Mono', 'SFMono-Regular', Consolas, monospace",
+                        "'DM Mono', 'SFMono-Regular', Consolas, monospace",
                       lineHeight: 22,
                       padding: { top: 14, bottom: 14 },
                       scrollBeyondLastLine: false,
                       renderLineHighlight: "all",
                       smoothScrolling: true,
-                      tabSize: 2,
-                      wordWrap: "off",
+                      tabSize,
+                      wordWrap: wordWrap ? "on" : "off",
                       automaticClosingBrackets: "always",
                     }}
                     onMount={handleEditorMount}
@@ -839,10 +1038,7 @@ function App() {
             </div>
             <CollaborationPanel
               users={workspace.users}
-              room={room}
               connection={workspace.connection}
-              onShare={handleShare}
-              copied={copied}
             />
           </div>
           {panelOpen ? (
@@ -881,20 +1077,13 @@ function App() {
         language={activeLanguage}
         position={cursorPosition}
         connection={workspace.connection}
-        room={room}
+        synced={workspace.synced}
+        tabSize={tabSize}
       />
       {toast && (
         <div className="toast">
           <Check size={15} />
           {toast}
-        </div>
-      )}
-      {!workspace.synced && (
-        <div className="sync-overlay" aria-live="polite">
-          <span className="loading-indicator" />
-          {workspace.connection === "connected"
-            ? "Syncing room"
-            : "Connecting to room"}
         </div>
       )}
     </main>

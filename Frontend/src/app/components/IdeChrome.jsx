@@ -1,6 +1,7 @@
 import {
   Activity,
   AlertCircle,
+  ArrowRight,
   Check,
   ChevronDown,
   CircleHelp,
@@ -8,9 +9,11 @@ import {
   Copy,
   Download,
   Eye,
+  EyeOff,
   FileCode2,
   FolderOpen,
   GitBranch,
+  Keyboard,
   Link2,
   Menu,
   Play,
@@ -21,6 +24,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { useState } from "react";
 import ExecutionPreview from "./ExecutionPreview.jsx";
 
 export function TopBar({
@@ -37,6 +41,7 @@ export function TopBar({
   onSettings,
   copied,
 }) {
+  const [helpOpen, setHelpOpen] = useState(false);
   const initials = username.trim().slice(0, 2).toUpperCase() || "U";
   return (
     <header className="topbar">
@@ -100,13 +105,19 @@ export function TopBar({
           <button
             className="run-button stop-button"
             type="button"
+            title="Stop execution"
             onClick={onStop}
           >
             <Square size={12} fill="currentColor" />
             <span>Stop</span>
           </button>
         ) : (
-          <button className="run-button" type="button" onClick={onRun}>
+          <button
+            className="run-button"
+            type="button"
+            title="Run or preview active file (Ctrl+Enter)"
+            onClick={onRun}
+          >
             <Play size={14} fill="currentColor" />
             <span>Run</span>
           </button>
@@ -124,9 +135,80 @@ export function TopBar({
       >
         <Settings size={17} />
       </button>
-      <button className="icon-button help-button" type="button" title="Help">
+      <button
+        className="icon-button help-button"
+        type="button"
+        title="Keyboard shortcuts & help"
+        onClick={() => setHelpOpen(true)}
+      >
         <CircleHelp size={17} />
       </button>
+      {helpOpen && (
+        <div
+          className="dialog-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setHelpOpen(false);
+          }}
+        >
+          <section
+            className="file-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="help-dialog-title"
+          >
+            <div className="file-dialog-heading">
+              <span className="dialog-icon">
+                <Keyboard size={17} />
+              </span>
+              <div>
+                <h2 id="help-dialog-title">Keyboard shortcuts</h2>
+                <p>
+                  Customize these bindings anytime in the Settings sidebar.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Close help"
+                onClick={() => setHelpOpen(false)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="shortcut-list">
+              <div className="shortcut-item">
+                <span>Run or preview active file</span>
+                <kbd>Ctrl+Enter</kbd>
+              </div>
+              <div className="shortcut-item">
+                <span>Save workspace locally</span>
+                <kbd>Ctrl+S</kbd>
+              </div>
+              <div className="shortcut-item">
+                <span>Search in project files</span>
+                <kbd>Ctrl+Shift+F</kbd>
+              </div>
+              <div className="shortcut-item">
+                <span>Toggle sidebar</span>
+                <kbd>Ctrl+B</kbd>
+              </div>
+              <div className="shortcut-item">
+                <span>Toggle bottom panel</span>
+                <kbd>Ctrl+J</kbd>
+              </div>
+            </div>
+            <div className="file-dialog-actions">
+              <button
+                type="button"
+                className="dialog-confirm"
+                onClick={() => setHelpOpen(false)}
+              >
+                Got it
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </header>
   );
 }
@@ -181,13 +263,7 @@ export function ActivityBar({ activeView, onChange }) {
   );
 }
 
-export function CollaborationPanel({
-  users,
-  room,
-  connection,
-  onShare,
-  copied,
-}) {
+export function CollaborationPanel({ users, connection }) {
   const online = connection === "connected";
   const groupedUsers = Array.from(
     users
@@ -247,20 +323,12 @@ export function CollaborationPanel({
       <div className="access-note">
         <div>
           <Link2 size={13} />
-          <strong>Link-based access</strong>
+          <strong>Password-based room</strong>
         </div>
         <p>
-          Anyone with this room link can join using a chosen name. Sign-in and
-          approval are not enforced.
+          Any username can join with the same room name and password. Different
+          passwords open separate isolated rooms.
         </p>
-      </div>
-      <div className="collab-room">
-        <span>ROOM ID</span>
-        <code>{room}</code>
-        <button type="button" onClick={onShare}>
-          {copied ? <Check size={14} /> : <Copy size={14} />}
-          <span>{copied ? "Link copied" : "Copy invite link"}</span>
-        </button>
       </div>
       <div className="connection-detail">
         <span className={`connection-pip ${online ? "online" : ""}`} />
@@ -317,11 +385,19 @@ export function BottomPanel({
             >
               {icon}
               {label}
+              {id === "console" && executionEvents.length > 0 && (
+                <span className="tab-count">{executionEvents.length}</span>
+              )}
               {id === "problems" && <span className="tab-count">0</span>}
             </button>
           ))}
         </div>
         <div className="panel-tools">
+          {executionState === "running" && (
+            <span className="panel-running-badge">
+              <span className="panel-running-dot" /> Running
+            </span>
+          )}
           {executionState === "running" && (
             <button type="button" title="Stop execution" onClick={onStop}>
               <Square size={12} fill="currentColor" />
@@ -344,7 +420,7 @@ export function BottomPanel({
           <div className="console-output" aria-live="polite">
             {!executionEvents.length && (
               <p className="panel-message">
-                Run JavaScript to see console output here.
+                Run code to see console output here.
               </p>
             )}
             {executionEvents.map((event, index) => (
@@ -412,6 +488,7 @@ function ConsoleEntry({ event }) {
   else if (event.type === "output-truncated") {
     message = "Output limit reached; additional entries were omitted.";
   } else if (event.type === "unsupported") message = event.message;
+  else if (event.type === "execution-notice") message = event.message;
   return message ? (
     <div className={`console-status ${event.type}`} role="status">
       {message}
@@ -438,7 +515,21 @@ function formatConsoleValue(value) {
   return String(value?.value ?? value?.kind ?? value);
 }
 
-export function StatusBar({ language, position, connection, room }) {
+export function StatusBar({
+  language,
+  position,
+  connection,
+  synced,
+  tabSize = 2,
+}) {
+  const connectionLabel =
+    connection === "connected"
+      ? synced
+        ? "Live"
+        : "Syncing"
+      : connection === "connecting"
+        ? "Connecting"
+        : "Offline";
   return (
     <footer className="status-bar">
       <div className="status-left">
@@ -446,15 +537,7 @@ export function StatusBar({ language, position, connection, room }) {
           <span
             className={`connection-pip ${connection === "connected" ? "online" : ""}`}
           />
-          {connection === "connected"
-            ? "Live"
-            : connection === "connecting"
-              ? "Connecting"
-              : "Offline"}
-        </span>
-        <span>
-          <GitBranch size={13} />
-          {room}
+          {connectionLabel}
         </span>
         <span className="status-errors">
           <AlertCircle size={13} />0
@@ -464,7 +547,7 @@ export function StatusBar({ language, position, connection, room }) {
         <span>
           Ln {position.lineNumber}, Col {position.column}
         </span>
-        <span>Spaces: 2</span>
+        <span>Spaces: {tabSize}</span>
         <span>UTF-8</span>
         <span>LF</span>
         <span>{language}</span>
@@ -473,37 +556,102 @@ export function StatusBar({ language, position, connection, room }) {
   );
 }
 
-export function JoinScreen({ room, onJoin }) {
+export function JoinScreen({ room, onJoin, error, joining }) {
+  const [showPassword, setShowPassword] = useState(false);
   return (
     <main className="join-screen">
       <section className="join-card">
-        <div className="brand-mark join-mark">
-          <Code2 size={21} />
+        <div className="join-header">
+          <div className="brand-mark join-mark">
+            <Code2 size={21} />
+          </div>
+          <div className="join-header-text">
+            <strong>CodeTogether</strong>
+            <p className="eyebrow">COLLABORATIVE IDE</p>
+          </div>
         </div>
-        <p className="eyebrow">COLLABORATIVE IDE</p>
         <h1>Join the workspace</h1>
         <p className="join-copy">
-          Choose a name to enter room <code>{room}</code>.
+          Pick any username and share the room password to collaborate in{" "}
+          <code>{room}</code>. Different passwords open separate private rooms.
         </p>
         <form onSubmit={onJoin}>
           <label htmlFor="username">Your name</label>
-          <input
-            id="username"
-            name="username"
-            type="text"
-            placeholder="e.g. Alex"
-            maxLength={32}
-            autoComplete="name"
-            required
-          />
-          <button className="join-button" type="submit">
-            Join room <ChevronDown size={15} />
+          <div className="join-input-wrap">
+            <input
+              id="username"
+              name="username"
+              type="text"
+              placeholder="e.g. Alex"
+              maxLength={32}
+              autoComplete="name"
+              required
+            />
+          </div>
+          <label htmlFor="room-password">Room password</label>
+          <div className="join-input-wrap">
+            <input
+              id="room-password"
+              name="password"
+              type={showPassword ? "text" : "password"}
+              placeholder="Enter room password"
+              autoComplete="current-password"
+              required
+            />
+            <button
+              type="button"
+              className="join-password-toggle"
+              aria-label={showPassword ? "Hide password" : "Show password"}
+              onClick={() => setShowPassword((visible) => !visible)}
+            >
+              {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+            </button>
+          </div>
+          {error && (
+            <p className="join-error" role="alert">
+              {error}
+            </p>
+          )}
+          <button className="join-button" type="submit" disabled={joining}>
+            {joining ? "Joining room…" : "Join room"}
+            {!joining && <ArrowRight size={15} />}
           </button>
         </form>
         <div className="join-footnote">
           <span className="live-dot" /> Your edits sync with people in this room
         </div>
       </section>
+      <section className="join-how" aria-label="How it works">
+        <p className="eyebrow">HOW IT WORKS</p>
+        <div className="join-how-steps">
+          <div className="join-how-step">
+            <span className="join-step-num">1</span>
+            <div>
+              <strong>Share a password</strong>
+              <p>Same room + password opens one private room for any username.</p>
+            </div>
+          </div>
+          <div className="join-how-step">
+            <span className="join-step-num">2</span>
+            <div>
+              <strong>Code in real time</strong>
+              <p>Edits and files sync instantly with Yjs; no accounts needed.</p>
+            </div>
+          </div>
+          <div className="join-how-step">
+            <span className="join-step-num">3</span>
+            <div>
+              <strong>Run &amp; preview</strong>
+              <p>Execute code or preview HTML/CSS live right inside the app.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+      <div className="join-pills" aria-hidden="true">
+        <span className="join-pill">Yjs CRDT Sync</span>
+        <span className="join-pill">Private Room Keys</span>
+        <span className="join-pill">Browser &amp; Hosted Runner</span>
+      </div>
     </main>
   );
 }

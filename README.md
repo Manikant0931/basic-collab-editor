@@ -70,6 +70,36 @@ project-root/
 6. Docker packages the app for deployment.
 7. The container is deployed to AWS ECS with Fargate.
 
+## Room Access
+
+- Joining a room requires a username and room password; there are no user
+  accounts. The backend does not store passwords. It derives a private room ID
+  from the room name, normalized username, and exact password.
+- The same username and password reopen the same room and identity. A different
+  password opens an isolated room. The password is sent only to the backend
+  over HTTPS in production; it is never put in the invite URL or Yjs presence.
+- The backend signs short-lived socket access tokens with `ROOM_AUTH_SECRET`.
+  Set one stable secret of at least 32 bytes in every backend instance. If it
+  changes, existing room IDs and access tokens can no longer be recovered.
+- For local development, set `ROOM_AUTH_SECRET` to the same random value every
+  time before starting the backend. In PowerShell, generate a random value once
+  with:
+
+  ```powershell
+  [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+  ```
+
+  Then set it and start the backend from `Backend/`:
+
+  ```powershell
+  $env:ROOM_AUTH_SECRET = "<the same generated value>"
+  $env:PORT = "3000"
+  npm run dev
+  ```
+
+- For ECS, provide the same value to all tasks through AWS Secrets Manager. Do
+  not put it in the image, source code, or a committed environment file.
+
 ## Health Endpoint
 
 The backend exposes a health route:
@@ -91,9 +121,16 @@ Example response:
 
 - JavaScript files run in a disposable Web Worker in the current browser. The
   worker captures console output, supports async/await, and is terminated after
-  five seconds or when Stop is pressed. `Ctrl+Enter` runs the active supported
-  file. Results remain local to the user who ran the code and are not written
-  to the shared Yjs document.
+  five seconds or when Stop is pressed.
+- TypeScript, Python, Java, C, C++, C#, Go, PHP, Rust, shell, and SQL files run
+  through Wandbox and show compiler and program output in Console. Hosted runs
+  send the active file's source to `wandbox.org`; they are not written to the
+  shared Yjs document. Stop cancels the browser request, and the browser applies
+  a 45-second request timeout.
+- HTML and CSS files render in the sandboxed Preview. JSON, Markdown, plain text,
+  XML, and YAML are editable document formats, not executable programs.
+- `Ctrl+Enter` runs or previews the active supported file. Results remain local
+  to the user who ran the code and are not written to the shared Yjs document.
 - HTML files render in a sandboxed iframe with an opaque origin. The preview
   allows scripts and forms, but does not grant same-origin access, popups,
   downloads, or top-level navigation. A heartbeat watchdog removes a preview
@@ -134,6 +171,9 @@ npm install
 npm start
 ```
 
+Before starting the backend, set a stable `ROOM_AUTH_SECRET` as described in
+[Room Access](#room-access). The local backend defaults to port `3000`.
+
 ### Build Docker Image
 
 From the project root:
@@ -145,7 +185,9 @@ docker build -t collab-editor:latest .
 ### Run the Container
 
 ```bash
-docker run -d --name collab-editor-test -p 8080:80 collab-editor:latest
+docker run -d --name collab-editor-test -p 8080:80 \
+  -e ROOM_AUTH_SECRET="${ROOM_AUTH_SECRET:?Set ROOM_AUTH_SECRET first}" \
+  collab-editor:latest
 ```
 
 Then open:
@@ -184,10 +226,12 @@ CMD ["node", "server.js"]
 
 ## Backend Configuration
 
-The backend is configured to listen on port 80 in the container environment:
+The backend listens on port 3000 for local development and port 80 in the
+production container. The container sets `NODE_ENV=production`:
 
 ```js
-const PORT = process.env.PORT || 80;
+const PORT =
+  process.env.PORT || (process.env.NODE_ENV === "production" ? 80 : 3000);
 httpServer.listen(PORT, "0.0.0.0", () => {
   console.log(`Server is running on port ${PORT}`);
 });
